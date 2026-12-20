@@ -29,6 +29,7 @@ class Contract(BaseModel):
 class TraceProducer(StrEnum):
     DEEP_AGENTS = "deepagents"
     OPENCODE = "opencode"
+    CODEX = "codex"
 
 
 class SourceType(StrEnum):

@@ -39,17 +39,14 @@ traces = normalizer.normalize_trace(trace_id)
 ## CLI JSONL 與本機快照
 
 ```python
-from agent_trace_normalization import LocalFileStore, SourceType, normalize, read_jsonl
+from agent_trace_normalization import JsonlTraceNormalizer, LocalFileStore, SourceType, TraceProducer
 
-raw = read_jsonl(
-    "trace.jsonl",
+normalizer = JsonlTraceNormalizer(
     source_type=SourceType.CODEX_EXEC_JSONL,
-    producer="codex",
-    format_version="exec-v1",
-    source_namespace="machine-a/project-a",
-    source_trace_id="capture-001",
+    producer=TraceProducer.CODEX,
+    namespace="machine-a/project-a",
 )
-traces = normalize(raw)
+traces = normalizer.normalize_trace("trace.jsonl", trace_id="capture-001")
 
 store = LocalFileStore("trace-store")
 for trace in traces:
@@ -57,7 +54,7 @@ for trace in traces:
     snapshot = store.get(ref)
 ```
 
-OpenCode 單次 CLI 擷取可明示 `single_invocation=True`。如果呼叫端同時保存了 prompt 或 CLI 的最終輸出，可將其傳入 `known_input` 和 `known_output`。單一來源檔可能產出多筆 Trace，應先按 scope、provenance 和 Coverage 選擇證據。Local File Store 每次 `save` 保存一個不可變快照。
+同一個 normalizer 可以重複處理同來源的檔案。OpenCode 使用 `SourceType.OPENCODE_JSONL`，單次 CLI 擷取可明示 `single_invocation=True`。自研 Canonical Event JSONL 使用 `SourceType.CANONICAL_JSONL`。如果呼叫端同時保存了 prompt 或 CLI 的最終輸出，可傳入 `known_input` 和 `known_output`。單一來源檔可能產出多筆 Trace，應先按 scope、provenance 和 Coverage 選擇證據。需要在讀檔後檢查 `RawTrace` 或指定原始格式版本時，仍可使用 `read_jsonl()` 和 `normalize()`。Local File Store 每次 `save` 保存一個不可變快照。
 
 ## 來源與共用儲存
 

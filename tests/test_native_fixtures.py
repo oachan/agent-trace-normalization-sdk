@@ -2,7 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from agent_trace_normalization import canonical_bytes, normalize, read_jsonl
+from agent_trace_normalization import (
+    JsonlTraceNormalizer,
+    SourceType,
+    TraceProducer,
+    canonical_bytes,
+    normalize,
+    read_jsonl,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -10,31 +17,45 @@ FIXTURES = Path(__file__).parent / "fixtures"
 @pytest.mark.parametrize(
     ("producer", "source_type", "version", "span_types", "tool_result", "known_output"),
     [
-        ("codex", "codex_exec_jsonl", "0.175.0", ["AGENT", "TOOL"], "42\n", "42"),
-        ("opencode", "opencode_jsonl", "1.19.6", ["STEP", "STEP", "TOOL"], "1: 42", None),
+        (TraceProducer.CODEX, SourceType.CODEX_EXEC_JSONL, "0.175.0", ["AGENT", "TOOL"], "42\n", "42"),
+        (
+            TraceProducer.OPENCODE,
+            SourceType.OPENCODE_JSONL,
+            "1.19.6",
+            ["STEP", "STEP", "TOOL"],
+            "1: 42",
+            None,
+        ),
     ],
 )
 def test_live_cli_captures(producer, source_type, version, span_types, tool_result, known_output):
+    path = FIXTURES / f"{producer}-{version}.jsonl"
+    namespace = "live-cli-fixtures"
+    trace_id = "read-fixture"
+    capture = {
+        "source_version": version,
+        "single_invocation": True,
+        "known_input": "Use the fixture tool to read the value, then respond with only the value.",
+        "known_output": known_output,
+    }
+    normalizer = JsonlTraceNormalizer(source_type=source_type, producer=producer, namespace=namespace)
+    traces = normalizer.normalize_trace(path, trace_id=trace_id, **capture)
     raw = read_jsonl(
-        FIXTURES / f"{producer}-{version}.jsonl",
+        path,
         source_type=source_type,
         producer=producer,
         format_version="exec-v1",
-        source_version=version,
-        source_namespace="live-cli-fixtures",
-        source_trace_id="read-fixture",
-        single_invocation=True,
-        known_input="Use the fixture tool to read the value, then respond with only the value.",
-        known_output=known_output,
+        source_namespace=namespace,
+        source_trace_id=trace_id,
+        **capture,
     )
-    traces = normalize(raw)
     (trace,) = [candidate for candidate in traces if candidate.context.scope == "run"]
     assert trace.provenance.source_version == version
     assert sorted(span.type for span in trace.spans) == span_types
     (tool,) = [span for span in trace.spans if span.type == "TOOL"]
     assert tool_result in tool.payload.result
     assert tool.status == "succeeded"
-    if producer == "codex":
+    if producer == TraceProducer.CODEX:
         assert trace.output == "42"
         assert all(span.start_time is None for span in trace.spans)
     else:

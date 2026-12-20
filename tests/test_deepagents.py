@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from agent_trace_normalization import normalize, read_jsonl
+from agent_trace_normalization import JsonlTraceNormalizer, SourceType, TraceProducer, normalize, read_jsonl
 from agent_trace_normalization.hook_events import CanonicalEventWriter
 
 
@@ -39,15 +39,10 @@ def test_deepagents_hooks_with_real_runtime_and_local_model(tmp_path, asynchrono
         result = asyncio.run(agent.ainvoke(input_data)) if asynchronous else agent.invoke(input_data)
         recorded["output"] = result["messages"][-1].content
     assert not errors
-    raw = read_jsonl(
-        path,
-        source_type="canonical_jsonl",
-        producer="deepagents",
-        format_version="0.1",
-        source_trace_id="local-fake",
-        source_namespace="test",
+    normalizer = JsonlTraceNormalizer(
+        source_type=SourceType.CANONICAL_JSONL, producer=TraceProducer.DEEP_AGENTS, namespace="test"
     )
-    (trace,) = normalize(raw)
+    (trace,) = normalizer.normalize_trace(path, trace_id="local-fake")
     assert trace.output == "42" and trace.context.scope == "run"
     spans = [span for span in trace.spans if span.type == "MODEL"]
     assert len(spans) == 2

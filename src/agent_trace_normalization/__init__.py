@@ -1,5 +1,6 @@
 """Python SDK for deterministic agent-trace normalization and retrieval."""
 
+from .jsonl import JsonlTraceNormalizer
 from .langfuse import LangfuseTraceNormalizer, normalize_langfuse_observations
 from .normalizer import canonical_bytes, normalize
 from .postgres import PostgresTraceStore
@@ -12,6 +13,7 @@ __all__ = [
     "BearerProjects",
     "CanonicalTrace",
     "EvidenceRef",
+    "JsonlTraceNormalizer",
     "LangfuseTraceNormalizer",
     "LocalFileStore",
     "PostgresTraceStore",

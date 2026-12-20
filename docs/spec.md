@@ -21,7 +21,8 @@ flowchart LR
 | --- | --- |
 | `LangfuseTraceNormalizer(client=..., producer=..., namespace=...).normalize_trace(trace_id)` | 採用既有官方 client，以單一已知 Trace ID 讀完 Observations v2 分頁後正規化 |
 | `normalize_langfuse_observations(observations, ...) -> list[CanonicalTrace]` | 接收單一 Trace 的官方 SDK observation models 或原始 JSON objects，保留來源識別及完整性 |
-| `read_jsonl(path, ...) -> RawTrace` | 匯入既有 JSONL，記錄截斷與擷取資訊 |
+| `JsonlTraceNormalizer(source_type=..., producer=..., namespace=...).normalize_trace(path, trace_id=...)` | 初始化時選定 JSONL 來源格式，每次處理一個檔案並保存可得的擷取證據 |
+| `read_jsonl(path, ...) -> RawTrace` | 供直接檢查 `RawTrace` 或指定原始格式版本的讀檔介面 |
 | `normalize(raw) -> list[CanonicalTrace]` | 單一來源，統一清單回傳。合法空輸入回空清單。來源不可讀或 dialect 未知時回報明確錯誤 |
 | `store.save(project_id, trace) -> TraceSnapshotRef` | 明確保存，每筆原子寫入。相同證據重試可重複取得同一參照 |
 | `store.get(ref) / search(query) / export(query)` | 本機與 Remote API 共用版本、作用域與查詢語意。固定快照參照可回查當時證據 |
