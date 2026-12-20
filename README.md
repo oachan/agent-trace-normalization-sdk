@@ -36,10 +36,10 @@ traces = normalizer.normalize_trace(trace_id)
 
 `namespace` 用於來源識別，Canonical Trace 仍將它記為 `source_namespace`。既有來源請沿用原本的值（舊版預設為 `<base-url>#<project-id>`），讓相同 Trace 維持原有識別。
 
-## CLI JSONL 與本機快照
+## CLI JSONL 正規化
 
 ```python
-from agent_trace_normalization import JsonlTraceNormalizer, LocalFileStore, SourceType, TraceProducer
+from agent_trace_normalization import JsonlTraceNormalizer, SourceType, TraceProducer
 
 normalizer = JsonlTraceNormalizer(
     source_type=SourceType.CODEX_EXEC_JSONL,
@@ -47,6 +47,18 @@ normalizer = JsonlTraceNormalizer(
     namespace="machine-a/project-a",
 )
 traces = normalizer.normalize_trace("trace.jsonl", trace_id="capture-001")
+```
+
+同一個 normalizer 可以重複處理同來源的檔案。OpenCode 使用 `SourceType.OPENCODE_JSONL`，單次 CLI 擷取可明示 `single_invocation=True`。自研 Canonical Event JSONL 使用 `SourceType.CANONICAL_JSONL`。如果呼叫端同時保存了 prompt 或 CLI 的最終輸出，可傳入 `known_input` 和 `known_output`。單一來源檔可能產出多筆 Trace。需要檢查 `RawTrace` 或指定原始格式版本時，可以使用 `read_jsonl()` 和 `normalize()`。
+
+## 快照儲存（選用）
+
+Langfuse 和 JSONL 正規化後產生的 `traces` 都可以直接使用。需要日後回讀時，可將選中的 Trace 存成不可變快照。
+
+### 本機檔案
+
+```python
+from agent_trace_normalization import LocalFileStore
 
 store = LocalFileStore("trace-store")
 for trace in traces:
@@ -54,11 +66,11 @@ for trace in traces:
     snapshot = store.get(ref)
 ```
 
-同一個 normalizer 可以重複處理同來源的檔案。OpenCode 使用 `SourceType.OPENCODE_JSONL`，單次 CLI 擷取可明示 `single_invocation=True`。自研 Canonical Event JSONL 使用 `SourceType.CANONICAL_JSONL`。如果呼叫端同時保存了 prompt 或 CLI 的最終輸出，可傳入 `known_input` 和 `known_output`。單一來源檔可能產出多筆 Trace，應先按 scope、provenance 和 Coverage 選擇證據。需要在讀檔後檢查 `RawTrace` 或指定原始格式版本時，仍可使用 `read_jsonl()` 和 `normalize()`。Local File Store 每次 `save` 保存一個不可變快照。
+### PostgreSQL 共用儲存
 
-## 來源與共用儲存
+安裝 `postgres` extra，建立 `PostgresTraceStore(dsn)` 並執行 `initialize()`。用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務。呼叫端以 `RemoteTraceStore` 透過專案授權保存、讀取、搜尋及匯出。正式寫入需先套用專案資料政策。
 
-- **PostgreSQL**。安裝 `postgres` extra，建立 `PostgresTraceStore(dsn)` 並執行 `initialize()`。用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務。呼叫端以 `RemoteTraceStore` 透過專案授權保存、讀取、搜尋及匯出。正式寫入需先套用專案資料政策。
+## 測試
 
 本機測試使用 `uv run --locked --extra postgres --extra deepagents pytest`。加入指向一次性資料庫的 `TRACE_TEST_POSTGRES_DSN` 可驗證 PostgreSQL 的實際讀寫與並行行為。
 
