@@ -71,3 +71,38 @@ def test_live_langfuse_observations(producer, tool_name):
     else:
         assert trace.output == [{"role": "assistant", "content": "42"}]
     assert canonical_bytes(trace) == canonical_bytes(normalize(raw)[0])
+
+
+def test_deepagents_callback_only_preserves_root_and_tool_links():
+    raw = read_jsonl(
+        FIXTURES / "langfuse-4.101.0-deepagents-callback.jsonl",
+        source_type="langfuse",
+        producer="deepagents",
+        format_version="2",
+        source_version="4.101.0",
+        source_namespace="live-langfuse-fixtures",
+        source_trace_id="trace-read-fixture",
+    )
+    raw.records = [record.model_copy(update={"sequence": None}) for record in raw.records]
+    (trace,) = normalize(raw)
+    (root,) = [span for span in trace.spans if span.type == "AGENT"]
+    (tool,) = [span for span in trace.spans if span.type == "TOOL"]
+    assert trace.context.scope == "run"
+    assert trace.context.run_id == root.provenance.source_id
+    assert root.attributes["observation_type"] == "CHAIN"
+    assert root.parent_span_id is None
+    assert trace.output["messages"][-1]["content"] == "42"
+    assert root.payload.result == trace.output
+    assert tool.payload.result == "42"
+    assert tool.payload.call_id == "call-fixture"
+    assert {link.type for link in trace.links} == {"TRIGGERED_BY", "CONSUMES"}
+
+    # Without callback root evidence, a CHAIN named LangGraph does not define a run.
+    records = []
+    for record in raw.records:
+        data = record.data
+        metadata = {key: value for key, value in data["metadata"].items() if key != "is_langchain_root"}
+        records.append(record.model_copy(update={"data": {**data, "metadata": metadata}}))
+    (fallback,) = normalize(raw.model_copy(update={"records": records}))
+    assert fallback.context.scope == "unknown"
+    assert all(span.type != "AGENT" for span in fallback.spans)

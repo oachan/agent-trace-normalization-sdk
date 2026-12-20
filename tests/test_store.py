@@ -71,13 +71,16 @@ def exercise_store(store):
     with pytest.raises(SnapshotNotFound):
         resolve_evidence(store, EvidenceRef(snapshot=ref, event_id="absent"))
     edited = trace.model_copy(deep=True)
-    edited.provenance.normalizer_version = "0.1.1"
+    edited.provenance.normalizer_version = "99.0.0"
     following = store.save(project, edited)
     assert following.trace_id == ref.trace_id and following.snapshot_id != ref.snapshot_id
-    assert store.get(ref).provenance.normalizer_version == "0.1.0"
+    assert store.get(ref).provenance.normalizer_version == trace.provenance.normalizer_version
     query = TraceQuery(project_id=project, producer=trace.context.producer, status="succeeded")
     assert [item.ref for item in store.search(query)] == [following, ref]
-    assert [item.provenance.normalizer_version for item in store.export(query)] == ["0.1.1", "0.1.0"]
+    assert [item.provenance.normalizer_version for item in store.export(query)] == [
+        edited.provenance.normalizer_version,
+        trace.provenance.normalizer_version,
+    ]
     assert len(store.search(query.model_copy(update={"limit": 1, "offset": 1}))) == 1
     assert store.search(query.model_copy(update={"producer": "absent"})) == []
     assert store.search(query.model_copy(update={"project_id": "foreign"})) == []

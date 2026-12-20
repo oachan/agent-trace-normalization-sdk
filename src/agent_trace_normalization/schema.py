@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 SCHEMA_VERSION = "0.1"
-NORMALIZER_VERSION = "0.1.0"
+NORMALIZER_VERSION = "0.1.1"
 
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 JsonMap = dict[str, JsonValue]

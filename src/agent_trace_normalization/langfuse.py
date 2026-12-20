@@ -48,6 +48,8 @@ CLAIM_FIELDS = (
     "canonical_input_redacted",
     "canonical_output_redacted",
     "tool_call_id",
+    "is_langchain_root",
+    "ls_integration",
 )
 
 
@@ -364,13 +366,22 @@ def _decode_io(value, format_version):
     return value
 
 
-def _observation_type(data):
+def _observation_type(data, *, is_root=False):
     native = identifier(data.get("type"))
     metadata = object_value(data.get("metadata"))
     claim = metadata.get("canonical_span_type")
     supported = ("AGENT", "MODEL", "TOOL", "MIDDLEWARE", "WORKFLOW", "RETRIEVAL", "STEP", "OTHER")
     if native in ("AGENT", "CHAIN", "SPAN") and claim in supported:
         return claim
+    if (
+        is_root
+        and native == "CHAIN"
+        and metadata.get("ls_integration") == "deepagents"
+        and metadata.get("is_langchain_root") is True
+        and not metadata.get("langgraph_node")
+        and data.get("parentObservationId") is None
+    ):
+        return "AGENT"
     # LangChain tags some Deep Agents graph callbacks as AGENT. Structured
     # LangGraph metadata identifies these observations as graph-node executions.
     if (
@@ -391,7 +402,7 @@ def _observation_type(data):
 def _observation(builder, record, observation_id, invocation):
     data = record.data
     metadata = object_value(data.get("metadata"))
-    kind = _observation_type(data)
+    kind = _observation_type(data, is_root=invocation == "root")
     source_input = _decode_io(data.get("input"), builder.raw.format_version)
     source_output = _decode_io(data.get("output"), builder.raw.format_version)
     parent = identifier(data.get("parentObservationId"))
@@ -558,11 +569,12 @@ def normalize_langfuse(raw):
     for key, record in records.items():
         row = record.data
         claim = object_value(row.get("metadata")).get("canonical_invocation_type")
-        if _observation_type(row) == "AGENT" and (
+        is_root = (
             claim == "root"
             or row.get("isRootObservation") is True
             or (raw.complete and "parentObservationId" in row and row["parentObservationId"] is None)
-        ):
+        )
+        if is_root and _observation_type(row, is_root=True) == "AGENT":
             roots.add(key)
     groups = {root: [] for root in sorted(roots)}
     residual = []

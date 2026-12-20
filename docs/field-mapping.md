@@ -6,7 +6,8 @@
 
 | 來源 | Run 錨點 | 邊界不足時 |
 | --- | --- | --- |
-| Deep Agents Canonical JSONL | Hook 明確標識的 root invocation | 有可靠 session ID 時保留 session scope，其餘標 unknown |
+| Deep Agents Langfuse CallbackHandler | Native root AGENT，或具有 Deep Agents 整合與 LangChain root 標記的根 CHAIN | 有可靠 session ID 時保留 session scope，其餘標 unknown |
+| 既有 Canonical JSONL | 來源明確標識的 root invocation | 有可靠 session ID 時保留 session scope，其餘標 unknown |
 | Langfuse | 可辨識的 root Agent invocation，或由 producer 明確表示單一 Run 的來源 Trace | 保留來源 Trace 粒度。已知 Session 對應 session scope，其餘標 unknown |
 | OpenCode Exec | 呼叫端明確標示的單次 Exec，或來源明確提供的執行邊界 | 能辨識 Session 就保留 session scope。缺失 step_finish 單獨反映 step 覆蓋度 |
 | Codex Exec | `turn.started` 及可觀測的 `turn.completed` / `turn.failed`，Thread 為 session ID | 可判定 Turn 範圍時保留 Run 並標示終止資料缺失。無法可靠歸屬時依 Thread 證據保留 session，否則 unknown |

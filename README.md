@@ -4,9 +4,35 @@ Python SDK，將 Deep Agents、OpenCode、Codex Exec 和 Langfuse 的執行證�
 
 目前提供 Canonical Trace v0.1、四個來源的正規化、Deep Agents 採集、Langfuse 按需選取，以及本機與 PostgreSQL 快照存取。各來源缺失欄位透過 Coverage 和 diagnostics 回傳。
 
-## 安裝與本機使用
+## 開始使用 Deep Agents 與 Langfuse
 
 需要 Python 3.11 以上。開發環境使用 `uv sync --locked --extra postgres --extra deepagents`。
+
+沿用應用程式既有的 Langfuse 設定及 `CallbackHandler`。同步 `invoke` 和非同步 `ainvoke` 都使用原本的 `config["callbacks"]`。新應用程式需安裝官方 `langfuse` Python 套件並設定專案憑證。
+
+```python
+from langfuse.langchain import CallbackHandler
+
+config = {"callbacks": [CallbackHandler()]}
+result = agent.invoke({"messages": [{"role": "user", "content": "整理這次執行結果"}]}, config=config)
+```
+
+Trace 在 Langfuse 可查詢後，以與來源 project 綁定的 `LangfuseClient` 選取和正規化。已知 Trace ID 時也可直接建立 `TraceReference` 並呼叫 `read`。
+
+```python
+from agent_trace_normalization import LangfuseClient, SelectionQuery, normalize
+
+client = LangfuseClient(
+    base_url, project_id=project_id, producer="deepagents",
+    public_key=public_key, secret_key=secret_key,
+)
+page = client.select(SelectionQuery(from_start_time=window_start, to_start_time=window_end))
+traces = [trace for ref in page.references for trace in normalize(client.read(ref))]
+```
+
+`window_start` 與 `window_end` 使用含時區的時間。保留既有的其他 callbacks 與執行設定。若應用程式已掛載 Langfuse callback，可沿用該設定並直接從讀取步驟開始。
+
+## CLI JSONL 與本機快照
 
 ```python
 from agent_trace_normalization import LocalFileStore, SourceType, normalize, read_jsonl
@@ -32,7 +58,6 @@ OpenCode 單次 CLI 擷取可明示 `single_invocation=True`。如果呼叫端�
 ## 來源與共用儲存
 
 - **Langfuse**。建立與來源 project 綁定的 `LangfuseClient`，以 `select(SelectionQuery(...))` 取得 reference，逐筆呼叫 `read(ref)` 及 `normalize(raw)`。預設 Observations v2，舊部署可指定 `api_version="1"`。選取使用有界時間窗。完整擷取使用 trace ID，並可另傳能覆蓋整筆 Trace 的時間窗。篩選、排序和版本細節見[技術規格](docs/spec.md)。
-- **Deep Agents**。安裝 `deepagents` extra，以 `TraceMiddleware(CanonicalEventWriter(path))` 作為最內層觀察 middleware，於同步或非同步 agent invocation 外包 `with middleware.capture(...) as evidence:`，將最末輸出存入 `evidence["output"]`。子 Agent 可明示加入既有 Run 的 agent scope。輸入來自 middleware 所見的框架請求，Coverage 反映該觀察邊界。
 - **PostgreSQL**。安裝 `postgres` extra，建立 `PostgresTraceStore(dsn)` 並執行 `initialize()`。用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務。呼叫端以 `RemoteTraceStore` 透過專案授權保存、讀取、搜尋及匯出。正式寫入需先套用專案資料政策。
 
 本機測試使用 `uv run --locked --extra postgres --extra deepagents pytest`。加入指向一次性資料庫的 `TRACE_TEST_POSTGRES_DSN` 可驗證 PostgreSQL 的實際讀寫與並行行為。

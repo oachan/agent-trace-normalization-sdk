@@ -6,6 +6,7 @@
 
 ```mermaid
 flowchart LR
+    J[Deep Agents with CallbackHandler] --> B
     A[JSONL File Reader] --> D[Source Adapter]
     B[Langfuse Selector] --> C[Observation Reader]
     C --> D
@@ -44,6 +45,8 @@ flowchart LR
 模型產生的 tool request、工具實際執行、下一次模型實際收到的 result 各自保存，透過可信 call ID 關聯。Full Context Snapshot 只保存實際送入模型的 Context。原始 payload 的未知片段可留存，已成功映射的內容由 Canonical 欄位與 provenance 表達。正常路徑不呼叫模型、Embedding 或 Agent。
 
 ## Langfuse 按需擷取
+
+Deep Agents 以 Langfuse 官方 `langfuse.langchain.CallbackHandler` 接入既有 `invoke` 或 `ainvoke` 的 `config["callbacks"]`。應用程式維持原有設定、回傳結果及 Langfuse 傳輸行為。SDK 在資料可查詢後使用既有 Trace ID 或按需選取。僅使用 callback 時，Langfuse 可能用 `CHAIN` 表示根 Agent。Reader 使用 Deep Agents 整合標記、LangChain root 標記和來源根關係辨認這次執行。Canonical Trace 保存 callback 提供的 graph state 作為根輸出。
 
 選取先回傳去重的 Trace Reference，再對所選 trace ID 擷取 observations。選取條件可能命中子 observation。Reader 仍需讀完該 Trace 的所有頁面與必要的 `io`、`model`、`usage`、`metadata` 等 field groups，依已部署 API 能力決定參數。查詢能力不足、頁面擷取中斷與資料缺欄均應可辨識，Score/Feedback 條件待 API PoC。
 

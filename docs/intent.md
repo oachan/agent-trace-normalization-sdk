@@ -6,7 +6,7 @@
 
 ## MVP 範圍
 
-- **N1｜契約與正規化**。Python SDK 優先，四個 Normalizer 各自處理 Langfuse、OpenCode Exec JSONL、Codex Exec JSONL 與自研 Canonical Event JSONL。Deep Agents Hook 為配套 producer。每個 Run 有一個主要來源。
+- **N1｜契約與正規化**。Deep Agents 沿用原本的 Langfuse `CallbackHandler` 設定，開發與正式環境採相同的 `config["callbacks"]` 呼叫方式。SDK 從 Langfuse 開始擷取與轉換，另支援 OpenCode Exec JSONL、Codex Exec JSONL 和既有 Canonical Event JSONL。每個 Run 有一個主要來源。
 - **N2｜證據語意**。以根 Agent invocation 為優先分析粒度。採 Flat Span List、Typed Core、可擴充 attributes、Model Full Context Snapshot、Semantic Events、Links、Provenance 與 Coverage。來源局部缺失仍保留可用證據。
 - **N3｜選取**。Langfuse 按需選取 Trace Reference，再擷取所選 Trace 的完整觀測集合。呼叫端提供條件與理由，並決定抽樣和學習價值。
 - **N4｜儲存與讀取**。呼叫端指定要保存的 Trace。Local File 供開發與實驗，PostgreSQL 供跨服務共用。下游經 Python 存取介面取得版本化證據。
