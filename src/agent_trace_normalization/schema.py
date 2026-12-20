@@ -26,6 +26,11 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, validate_assignment=True)
 
 
+class TraceProducer(StrEnum):
+    DEEP_AGENTS = "deepagents"
+    OPENCODE = "opencode"
+
+
 class SourceType(StrEnum):
     LANGFUSE = "langfuse"
     OPENCODE_JSONL = "opencode_jsonl"

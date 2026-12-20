@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -16,8 +17,59 @@ from .normalizer import (
     status,
     timestamp,
 )
-from .schema import CanonicalTrace, Diagnostic
+from .schema import CanonicalTrace, Diagnostic, TraceProducer
 from .source import RawTrace, SourceError, SourceRecord, reject_constant
+
+if TYPE_CHECKING:
+    from langfuse import Langfuse
+
+_OBSERVATION_FIELDS = "core,basic,time,io,metadata,model,usage,trace_context"
+
+
+class LangfuseTraceNormalizer:
+    """Read and normalize a known trace using the caller's official Langfuse client."""
+
+    def __init__(self, *, client: "Langfuse", producer: TraceProducer, namespace: str) -> None:
+        if not isinstance(producer, TraceProducer):
+            raise TypeError("producer must be a TraceProducer")
+        source_namespace = identifier(namespace)
+        if source_namespace is None:
+            raise ValueError("namespace must be a non-empty string")
+        self._client = client
+        self._producer = producer
+        self._namespace = source_namespace
+
+    def normalize_trace(self, trace_id: str) -> list[CanonicalTrace]:
+        """Read all observation pages for a trace before normalizing it."""
+        source_trace_id = identifier(trace_id)
+        if source_trace_id is None:
+            raise ValueError("trace_id must be a non-empty string")
+
+        observations = []
+        cursor = None
+        seen_cursors = set()
+        while True:
+            page = self._client.api.observations.get_many(
+                trace_id=source_trace_id,
+                fields=_OBSERVATION_FIELDS,
+                limit=100,
+                cursor=cursor,
+            )
+            observations.extend(page.data)
+            cursor = page.meta.cursor
+            if cursor is None:
+                break
+            if not cursor or cursor in seen_cursors:
+                raise SourceError("invalid or repeated Langfuse observation cursor")
+            seen_cursors.add(cursor)
+
+        return normalize_langfuse_observations(
+            observations,
+            trace_id=source_trace_id,
+            producer=self._producer.value,
+            source_namespace=self._namespace,
+            complete=True,
+        )
 
 
 def normalize_langfuse_observations(
@@ -111,7 +163,7 @@ def _observation(builder, record, observation_id, invocation):
     source_output = _decode_io(data.get("output"), builder.raw.format_version)
     parent = identifier(data.get("parentObservationId"))
     usage = object_value(data.get("usageDetails", data.get("usage"))) or None
-    is_opencode = builder.raw.producer.casefold() == "opencode"
+    is_opencode = builder.raw.producer.casefold() == TraceProducer.OPENCODE
     fields = {}
     unparsed = {}
     partial_messages = False

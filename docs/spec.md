@@ -19,6 +19,7 @@ flowchart LR
 
 | Python 介面 | 契約 |
 | --- | --- |
+| `LangfuseTraceNormalizer(client=..., producer=..., namespace=...).normalize_trace(trace_id)` | 採用既有官方 client，以單一已知 Trace ID 讀完 Observations v2 分頁後正規化 |
 | `normalize_langfuse_observations(observations, ...) -> list[CanonicalTrace]` | 接收單一 Trace 的官方 SDK observation models 或原始 JSON objects，保留來源識別及完整性 |
 | `read_jsonl(path, ...) -> RawTrace` | 匯入既有 JSONL，記錄截斷與擷取資訊 |
 | `normalize(raw) -> list[CanonicalTrace]` | 單一來源，統一清單回傳。合法空輸入回空清單。來源不可讀或 dialect 未知時回報明確錯誤 |
@@ -48,7 +49,7 @@ flowchart LR
 
 Deep Agents 以官方 `langfuse.langchain.CallbackHandler` 接入既有 `invoke` 或 `ainvoke` 的 `config["callbacks"]`。資料可查詢後，應用程式使用 `langfuse.api.observations.get_many(...)` 設定篩選條件、分頁及選取 Trace。等待資料可用、錯誤重試、評分查詢及 Trace 選取也由應用程式與官方 SDK 負責。 [官方 SDK 查詢文件](https://langfuse.com/docs/api-and-data-platform/features/query-via-sdk)
 
-依 Trace ID 回讀時，呼叫端應擷取需要的 `io`、`model`、`usage`、`metadata` 等 field groups。正規化介面預設 `complete=False`，在確認呼叫端已取回涵蓋整條 Trace 的 observations 後可明示 `complete=True`。介面驗證 observations 的來源 Trace ID，避免將不同 Trace 混入同一份輸入。既有 v1 資料可用 `api_version="1"` 明示格式。
+已知 Trace ID 時，`LangfuseTraceNormalizer` 透過既有 client 請求所需欄位並一路讀到 cursor 結束。分頁失敗會回報錯誤。初始化使用 `TraceProducer` enum，`namespace` 在 Canonical Trace 內沿用 `source_namespace` 欄位。呼叫端自行讀取時，可使用 `normalize_langfuse_observations()` 並在取得整條 Trace 後明示 `complete=True`。介面會驗證 observations 的來源 Trace ID。既有 v1 資料可用 `api_version="1"` 明示格式。
 
 Langfuse 可能用 `CHAIN` 表示根 Agent。Normalizer 使用 Deep Agents 整合標記、LangChain root 標記和來源根關係辨認執行。Canonical Trace 保存 callback 提供的 graph state 作為根輸出。
 

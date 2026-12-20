@@ -22,35 +22,19 @@ Trace 在 Langfuse 可查詢後，以官方 SDK 依 Trace ID 讀取 observations
 ```python
 from langfuse import get_client
 
-from agent_trace_normalization import normalize_langfuse_observations
+from agent_trace_normalization import LangfuseTraceNormalizer, TraceProducer
 
-langfuse = get_client()
-observations = []
-cursor = None
-while True:
-    page = langfuse.api.observations.get_many(
-        trace_id=trace_id,
-        fields="core,basic,time,io,metadata,model,usage,trace_context",
-        limit=100,
-        cursor=cursor,
-    )
-    observations.extend(page.data)
-    cursor = page.meta.cursor
-    if cursor is None:
-        break
-
-traces = normalize_langfuse_observations(
-    observations,
-    trace_id=trace_id,
-    producer="deepagents",
-    source_namespace=f"{langfuse_base_url.rstrip('/')}#{project_id}",
-    complete=True,
+normalizer = LangfuseTraceNormalizer(
+    client=get_client(),
+    producer=TraceProducer.DEEP_AGENTS,
+    namespace=f"{langfuse_base_url.rstrip('/')}#{project_id}",
 )
+traces = normalizer.normalize_trace(trace_id)
 ```
 
-每次傳入一個 Trace 的資料。若先以環境、類型或評分選 Trace，請在應用程式使用官方查詢 API 決定 Trace ID，再依 ID 回讀。只有在取回整個 Trace 的 observations 後才設定 `complete=True`。預設按部分資料處理。裸 JSON observations 也可傳入相同函式。 [Langfuse 官方查詢 SDK](https://langfuse.com/docs/api-and-data-platform/features/query-via-sdk)
+`normalize_trace()` 透過傳入的官方 client 讀完 Observations v2 的所有分頁，再進行正規化。若先以環境、類型或評分選 Trace，請使用官方查詢 API 決定 Trace ID。已經取得 observations 或裸 JSON 時，可以直接用 `normalize_langfuse_observations()`。該函式預設按部分資料處理，只有在取回整個 Trace 後才設定 `complete=True`。 [Langfuse 官方查詢 SDK](https://langfuse.com/docs/api-and-data-platform/features/query-via-sdk)
 
-從 SDK 0.1 升級時，原本透過 `LangfuseClient`、`SelectionQuery` 或 `TraceReference` 讀取資料的呼叫端，可改用上面的官方查詢方式。保留相同的 source namespace（原格式為 `<base-url>#<project-id>`）與來源 Trace ID，讓既有來源維持相同識別。
+`namespace` 用於來源識別，Canonical Trace 仍將它記為 `source_namespace`。既有來源請沿用原本的值（舊版預設為 `<base-url>#<project-id>`），讓相同 Trace 維持原有識別。
 
 ## CLI JSONL 與本機快照
 
