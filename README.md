@@ -2,7 +2,7 @@
 
 Python SDK，將 Deep Agents、OpenCode、Codex Exec 和 Langfuse 的執行證據轉成版本化的 Canonical Trace，供 Agent Evaluation、Harness² 與 WikiSkill 共用。
 
-目前提供 Canonical Trace v0.1、四個來源的正規化、Deep Agents 採集、Langfuse 按需選取，以及本機與 PostgreSQL 快照存取。各來源缺失欄位透過 Coverage 和 diagnostics 回傳。
+目前提供 Canonical Trace v0.1、四個來源的正規化，以及本機與 PostgreSQL 快照存取。Langfuse 的採集與查詢由官方 Python SDK 處理。各來源缺失欄位透過 Coverage 和 diagnostics 回傳。
 
 ## 開始使用 Deep Agents 與 Langfuse
 
@@ -17,20 +17,40 @@ config = {"callbacks": [CallbackHandler()]}
 result = agent.invoke({"messages": [{"role": "user", "content": "整理這次執行結果"}]}, config=config)
 ```
 
-Trace 在 Langfuse 可查詢後，以與來源 project 綁定的 `LangfuseClient` 選取和正規化。已知 Trace ID 時也可直接建立 `TraceReference` 並呼叫 `read`。
+Trace 在 Langfuse 可查詢後，以官方 SDK 依 Trace ID 讀取 observations，再交給本 SDK 正規化。
 
 ```python
-from agent_trace_normalization import LangfuseClient, SelectionQuery, normalize
+from langfuse import get_client
 
-client = LangfuseClient(
-    base_url, project_id=project_id, producer="deepagents",
-    public_key=public_key, secret_key=secret_key,
+from agent_trace_normalization import normalize_langfuse_observations
+
+langfuse = get_client()
+observations = []
+cursor = None
+while True:
+    page = langfuse.api.observations.get_many(
+        trace_id=trace_id,
+        fields="core,basic,time,io,metadata,model,usage,trace_context",
+        limit=100,
+        cursor=cursor,
+    )
+    observations.extend(page.data)
+    cursor = page.meta.cursor
+    if cursor is None:
+        break
+
+traces = normalize_langfuse_observations(
+    observations,
+    trace_id=trace_id,
+    producer="deepagents",
+    source_namespace=f"{langfuse_base_url.rstrip('/')}#{project_id}",
+    complete=True,
 )
-page = client.select(SelectionQuery(from_start_time=window_start, to_start_time=window_end))
-traces = [trace for ref in page.references for trace in normalize(client.read(ref))]
 ```
 
-`window_start` 與 `window_end` 使用含時區的時間。保留既有的其他 callbacks 與執行設定。若應用程式已掛載 Langfuse callback，可沿用該設定並直接從讀取步驟開始。
+每次傳入一個 Trace 的資料。若先以環境、類型或評分選 Trace，請在應用程式使用官方查詢 API 決定 Trace ID，再依 ID 回讀。只有在取回整個 Trace 的 observations 後才設定 `complete=True`。預設按部分資料處理。裸 JSON observations 也可傳入相同函式。 [Langfuse 官方查詢 SDK](https://langfuse.com/docs/api-and-data-platform/features/query-via-sdk)
+
+從 SDK 0.1 升級時，原本透過 `LangfuseClient`、`SelectionQuery` 或 `TraceReference` 讀取資料的呼叫端，可改用上面的官方查詢方式。保留相同的 source namespace（原格式為 `<base-url>#<project-id>`）與來源 Trace ID，讓既有來源維持相同識別。
 
 ## CLI JSONL 與本機快照
 
@@ -57,7 +77,6 @@ OpenCode 單次 CLI 擷取可明示 `single_invocation=True`。如果呼叫端�
 
 ## 來源與共用儲存
 
-- **Langfuse**。建立與來源 project 綁定的 `LangfuseClient`，以 `select(SelectionQuery(...))` 取得 reference，逐筆呼叫 `read(ref)` 及 `normalize(raw)`。預設 Observations v2，舊部署可指定 `api_version="1"`。選取使用有界時間窗。完整擷取使用 trace ID，並可另傳能覆蓋整筆 Trace 的時間窗。篩選、排序和版本細節見[技術規格](docs/spec.md)。
 - **PostgreSQL**。安裝 `postgres` extra，建立 `PostgresTraceStore(dsn)` 並執行 `initialize()`。用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務。呼叫端以 `RemoteTraceStore` 透過專案授權保存、讀取、搜尋及匯出。正式寫入需先套用專案資料政策。
 
 本機測試使用 `uv run --locked --extra postgres --extra deepagents pytest`。加入指向一次性資料庫的 `TRACE_TEST_POSTGRES_DSN` 可驗證 PostgreSQL 的實際讀寫與並行行為。

@@ -4,7 +4,7 @@
 
 ## 交付順序
 
-1. [x] **Deep Agents × Langfuse（N1、N2、N3）**。以既有 `CallbackHandler` 執行合成任務。Langfuse v4.101.0 實際回讀原生 root CHAIN、graph state、Model／Tool 與呼叫關聯。另驗證子 observation 選取、分頁和 field groups。測試覆蓋排序、去重、限流、中斷及 v1 頁碼相容模式。
+1. [x] **Deep Agents × Langfuse（N1、N2、N3）**。以既有 `CallbackHandler` 執行合成任務，並用官方 Python SDK 從 Langfuse v4.101.0 逐頁回讀。正規化測試涵蓋官方 observation models、原始 JSON、不完整輸入與跨 Trace 驗證。
 2. [x] **樣本與 Schema（N1、N2）**。合成任務的實際擷取通過 Schema v0.1、來源映射、可重現 JSON、型別和參照驗證。
 3. [x] **JSONL 匯入（N1、N2、N4）**。完成 Canonical JSONL、Local File Store、OpenCode 和 Codex Exec。測試覆蓋多 Run、scope 降級、未知片段、壞行、並行工具關聯、retry 事件、來源序列及重複 item 更新。
 4. [x] **共用儲存與取得（N4）**。PostgreSQL JSONB 快照與 Python remote client 已實作，PostgreSQL 17 測試涵蓋 get、search、export、project 資料隔離、並行寫入、重試與舊快照回讀。正式部署寫入前需套用該專案的遮蔽與 retention 政策。
@@ -14,7 +14,7 @@
 
 | 實際樣本 | 優先核對 |
 | --- | --- |
-| Deep Agents 0.7.53 × Langfuse 4.101.0 | Python SDK 5.3.0 的既有 `CallbackHandler` 設定，實際回讀 9 個 observations，核對原生根邊界、graph state、工具關聯與 Context Coverage |
+| Deep Agents 0.7.53 × Langfuse 4.101.0 | Python SDK 5.3.0 的既有 `CallbackHandler` 設定，經官方 SDK 分三頁回讀 9 個 observations，核對原生根邊界、graph state、工具關聯與 Context Coverage |
 | 既有 Canonical JSONL | Regression fixtures 涵蓋 Model、Tool、root、例外及 sub-agent scope |
 | OpenCode 1.19.6 × Exec JSONL | 原生 CLI 輸出 STEP、TOOL、text。步驟終止缺失由合成 regression fixture 測試 |
 | OpenCode 1.19.6 × Langfuse 4.101.0 | 官方 plugin 0.7.0，實際回讀 5 個 observations，核對 TURN、Model、工具、call ID 與來源專屬 metadata |

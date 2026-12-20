@@ -6,13 +6,13 @@
 
 ## MVP 範圍
 
-- **N1｜契約與正規化**。Deep Agents 沿用原本的 Langfuse `CallbackHandler` 設定，開發與正式環境採相同的 `config["callbacks"]` 呼叫方式。SDK 從 Langfuse 開始擷取與轉換，另支援 OpenCode Exec JSONL、Codex Exec JSONL 和既有 Canonical Event JSONL。每個 Run 有一個主要來源。
+- **N1｜契約與正規化**。Deep Agents 沿用原本的 Langfuse `CallbackHandler`。開發與正式環境採相同的 `config["callbacks"]` 呼叫方式。本 SDK 將呼叫端提供的 Langfuse observations 轉成 Canonical Trace，另支援 OpenCode Exec JSONL、Codex Exec JSONL 和既有 Canonical Event JSONL。每個 Run 有一個主要來源。
 - **N2｜證據語意**。以根 Agent invocation 為優先分析粒度。採 Flat Span List、Typed Core、可擴充 attributes、Model Full Context Snapshot、Semantic Events、Links、Provenance 與 Coverage。來源局部缺失仍保留可用證據。
-- **N3｜選取**。Langfuse 按需選取 Trace Reference，再擷取所選 Trace 的完整觀測集合。呼叫端提供條件與理由，並決定抽樣和學習價值。
+- **N3｜Langfuse 輸入**。呼叫端使用官方 Python SDK 執行選取、篩選、分頁和回讀，將單一 Trace 的 observation 集合及完整性資訊傳給正規化介面。
 - **N4｜儲存與讀取**。呼叫端指定要保存的 Trace。Local File 供開發與實驗，PostgreSQL 供跨服務共用。下游經 Python 存取介面取得版本化證據。
 - **N5｜下游與 PoC**。用同一任務的實際樣本驗證跨來源映射，再用 Agent Evaluation、Harness² 與 WikiSkill 的需求檢查可用性。
 
-SDK 負責擷取既有資料、確定性轉換、驗證、保存及讀取。Agent/Harness 執行、評分、Lesson 生成、排程與智慧選取、多來源融合、全量同步、CLI/UI、Replay Engine、OpenTelemetry Reader 及 Iterator 介面均列在 MVP 之外。OpenCode Session Export 與 Codex Session Rollout 排在 Phase 2。
+SDK 負責匯入、確定性轉換、驗證及已正規化快照的保存與讀取。Langfuse 來源查詢及回讀由官方 SDK 負責。Agent/Harness 執行、評分、Lesson 生成、排程與智慧選取、多來源融合、全量同步、CLI/UI、Replay Engine、OpenTelemetry Reader 及 Iterator 介面均列在 MVP 之外。OpenCode Session Export 與 Codex Session Rollout 排在 Phase 2。
 
 ## 成功條件
 

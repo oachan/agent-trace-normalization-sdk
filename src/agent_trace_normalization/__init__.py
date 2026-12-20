@@ -1,6 +1,6 @@
 """Python SDK for deterministic agent-trace normalization and retrieval."""
 
-from .langfuse import LangfuseClient, SelectionPage, SelectionQuery, TraceReference
+from .langfuse import normalize_langfuse_observations
 from .normalizer import canonical_bytes, normalize
 from .postgres import PostgresTraceStore
 from .remote import BearerProjects, RemoteTraceStore, create_store_app
@@ -12,23 +12,20 @@ __all__ = [
     "BearerProjects",
     "CanonicalTrace",
     "EvidenceRef",
-    "LangfuseClient",
     "LocalFileStore",
     "PostgresTraceStore",
     "RawTrace",
     "RemoteTraceStore",
-    "SelectionPage",
-    "SelectionQuery",
     "SnapshotNotFound",
     "SourceError",
     "SourceType",
     "TraceQuery",
-    "TraceReference",
     "TraceSnapshotRef",
     "TraceStore",
     "canonical_bytes",
     "create_store_app",
     "normalize",
+    "normalize_langfuse_observations",
     "read_jsonl",
     "resolve_evidence",
 ]

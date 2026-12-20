@@ -1,6 +1,6 @@
 # 技術規格
 
-核心架構依 Notion 2026-12-20 決議。本文件描述 v0.1 API。來源版本與正式環境的驗收進度見[實作計畫](plan.md)。
+本文件描述 SDK v0.2 API 與 Canonical Trace v0.1。來源版本與正式環境的驗收進度見[實作計畫](plan.md)。
 
 ## 資料流與 Python 介面
 
@@ -8,7 +8,7 @@
 flowchart LR
     J[Deep Agents with CallbackHandler] --> B
     A[JSONL File Reader] --> D[Source Adapter]
-    B[Langfuse Selector] --> C[Observation Reader]
+    B[Langfuse] --> C[Official SDK in the application]
     C --> D
     D --> E[Canonical Trace List]
     E --> F[Evaluation / Evolution]
@@ -19,8 +19,8 @@ flowchart LR
 
 | Python 介面 | 契約 |
 | --- | --- |
-| `selector.select(query) -> SelectionPage` | Langfuse 查詢條件、排序、limit、cursor，回傳 Trace References 與可續查 cursor |
-| `reader.read(ref) -> RawTrace` | 依來源與可用版本取得完整觀測集合或 JSONL 開口，記錄截斷與擷取資訊 |
+| `normalize_langfuse_observations(observations, ...) -> list[CanonicalTrace]` | 接收單一 Trace 的官方 SDK observation models 或原始 JSON objects，保留來源識別及完整性 |
+| `read_jsonl(path, ...) -> RawTrace` | 匯入既有 JSONL，記錄截斷與擷取資訊 |
 | `normalize(raw) -> list[CanonicalTrace]` | 單一來源，統一清單回傳。合法空輸入回空清單。來源不可讀或 dialect 未知時回報明確錯誤 |
 | `store.save(project_id, trace) -> TraceSnapshotRef` | 明確保存，每筆原子寫入。相同證據重試可重複取得同一參照 |
 | `store.get(ref) / search(query) / export(query)` | 本機與 Remote API 共用版本、作用域與查詢語意。固定快照參照可回查當時證據 |
@@ -44,13 +44,13 @@ flowchart LR
 
 模型產生的 tool request、工具實際執行、下一次模型實際收到的 result 各自保存，透過可信 call ID 關聯。Full Context Snapshot 只保存實際送入模型的 Context。原始 payload 的未知片段可留存，已成功映射的內容由 Canonical 欄位與 provenance 表達。正常路徑不呼叫模型、Embedding 或 Agent。
 
-## Langfuse 按需擷取
+## Langfuse 輸入
 
-Deep Agents 以 Langfuse 官方 `langfuse.langchain.CallbackHandler` 接入既有 `invoke` 或 `ainvoke` 的 `config["callbacks"]`。應用程式維持原有設定、回傳結果及 Langfuse 傳輸行為。SDK 在資料可查詢後使用既有 Trace ID 或按需選取。僅使用 callback 時，Langfuse 可能用 `CHAIN` 表示根 Agent。Reader 使用 Deep Agents 整合標記、LangChain root 標記和來源根關係辨認這次執行。Canonical Trace 保存 callback 提供的 graph state 作為根輸出。
+Deep Agents 以官方 `langfuse.langchain.CallbackHandler` 接入既有 `invoke` 或 `ainvoke` 的 `config["callbacks"]`。資料可查詢後，應用程式使用 `langfuse.api.observations.get_many(...)` 設定篩選條件、分頁及選取 Trace。等待資料可用、錯誤重試、評分查詢及 Trace 選取也由應用程式與官方 SDK 負責。 [官方 SDK 查詢文件](https://langfuse.com/docs/api-and-data-platform/features/query-via-sdk)
 
-選取先回傳去重的 Trace Reference，再對所選 trace ID 擷取 observations。選取條件可能命中子 observation。Reader 仍需讀完該 Trace 的所有頁面與必要的 `io`、`model`、`usage`、`metadata` 等 field groups，依已部署 API 能力決定參數。查詢能力不足、頁面擷取中斷與資料缺欄均應可辨識，Score/Feedback 條件待 API PoC。
+依 Trace ID 回讀時，呼叫端應擷取需要的 `io`、`model`、`usage`、`metadata` 等 field groups。正規化介面預設 `complete=False`，在確認呼叫端已取回涵蓋整條 Trace 的 observations 後可明示 `complete=True`。介面驗證 observations 的來源 Trace ID，避免將不同 Trace 混入同一份輸入。既有 v1 資料可用 `api_version="1"` 明示格式。
 
-`SelectionPage` 保存此次選取的 batch ID、時間、查詢及呼叫端理由。分頁依命中 observation 的時間和 trace ID 排序，並在限定的 upstream 頁數內去重。查詢超出頁數上限時可縮短時間窗。V2 支援來源基本條件與 `filter` 條件陣列，進階條件模式會將時間窗加入陣列。V1 使用頁碼並支援部署提供的基本條件。部分擷取需明示 `allow_partial=True`，越過不確定 read window 時以 Coverage 反映。Score／Feedback 可先由下游查詢評分 API，再以 `TraceReference` 讀取選定的 trace ID。[Langfuse Public API](https://langfuse.com/docs/api-and-data-platform/features/public-api)
+Langfuse 可能用 `CHAIN` 表示根 Agent。Normalizer 使用 Deep Agents 整合標記、LangChain root 標記和來源根關係辨認執行。Canonical Trace 保存 callback 提供的 graph state 作為根輸出。
 
 ## 版本化儲存與證據
 

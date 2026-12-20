@@ -1,164 +1,78 @@
-from urllib.parse import parse_qs, urlsplit
+import json
+from pathlib import Path
 
 import pytest
 
-from agent_trace_normalization import LangfuseClient, SelectionQuery, SourceError, normalize
-from agent_trace_normalization.http import RequestError
+from agent_trace_normalization import SourceError, canonical_bytes, normalize_langfuse_observations
 
-FROM = "2026-12-19T00:00:00Z"
-TO = "2026-12-21T00:00:00Z"
-T0 = "2026-12-20T00:00:00Z"
-T1 = "2026-12-20T00:01:00Z"
+TRACE_ID = "trace-read-fixture"
+SOURCE = {"producer": "deepagents", "source_namespace": "https://langfuse.test#project"}
+CALLBACK_FIXTURE = Path(__file__).parent / "fixtures" / "langfuse-4.101.0-deepagents-callback.jsonl"
 
 
-def client(transport, **options):
-    return LangfuseClient(
-        "https://example.test",
-        project_id="project",
-        producer="deepagents",
-        secret_key="synthetic",
-        retries=0,
-        transport=transport,
-        **options,
+def test_single_trace_boundary_rejects_foreign_observation():
+    rows = [{"id": "local", "traceId": TRACE_ID}, {"id": "foreign", "traceId": "another-trace"}]
+    with pytest.raises(SourceError, match="requested Langfuse trace"):
+        normalize_langfuse_observations(iter(rows), trace_id=TRACE_ID, **SOURCE)
+
+
+def test_incomplete_default_and_explicit_v1_format():
+    rows = [{"id": "root", "traceId": TRACE_ID, "type": "AGENT", "parentObservationId": None, "output": "42"}]
+    (partial,) = normalize_langfuse_observations(iter(rows), trace_id=TRACE_ID, **SOURCE)
+    assert partial.context.scope == "unknown"
+    assert partial.coverage.capabilities["source_records"] == "partial"
+
+    (trace,) = normalize_langfuse_observations(
+        rows, trace_id=TRACE_ID, api_version="1", complete=True, source_version="3.test", **SOURCE
     )
-
-
-def test_selection_deduplicates_child_hits_across_pages_and_reader_fetches_parents():
-    observed = []
-
-    def transport(method, url, *, headers, timeout):
-        params = parse_qs(urlsplit(url).query)
-        observed.append(params)
-        cursor = params.get("cursor", [None])[0]
-        if params.get("traceId") == ["trace-a"]:
-            assert "filter" not in params and "type" not in params
-            assert set(params["fields"][0].split(",")) >= {"io", "model", "usage", "metadata"}
-            if not cursor:
-                return {
-                    "data": [
-                        {"id": "tool", "traceId": "trace-a", "type": "TOOL", "parentObservationId": "root"}
-                    ],
-                    "meta": {"cursor": "parent"},
-                }
-            return {
-                "data": [
-                    {
-                        "id": "root",
-                        "traceId": "trace-a",
-                        "type": "AGENT",
-                        "parentObservationId": None,
-                        "output": "42",
-                    }
-                ],
-                "meta": {"cursor": None},
-            }
-        if not cursor:
-            return {"data": [{"traceId": "trace-a", "startTime": T1}], "meta": {"cursor": "empty"}}
-        if cursor == "empty":
-            return {"data": [], "meta": {"cursor": "last"}}
-        return {
-            "data": [{"traceId": "trace-a", "startTime": T0}, {"traceId": "trace-b", "startTime": T0}],
-            "meta": {"cursor": None},
-        }
-
-    api = client(transport)
-    query = SelectionQuery(
-        from_start_time=FROM, to_start_time=TO, filters={"type": "TOOL"}, limit=1, reason="regression"
-    )
-    first = api.select(query)
-    assert first.query.reason == "regression"
-    assert [ref.source_trace_id for ref in first.references] == ["trace-a"]
-    second = api.select(query.model_copy(update={"cursor": first.next_cursor}))
-    assert [ref.source_trace_id for ref in second.references] == ["trace-b"]
-    assert second.next_cursor is None
-    with pytest.raises(ValueError, match="cursor"):
-        api.select(query.model_copy(update={"cursor": first.next_cursor, "sort": "oldest"}))
-    assert [params["type"] for params in observed] == [["TOOL"]] * 6
-    raw = api.read(first.references[0])
-    (trace,) = normalize(raw)
-    assert trace.context.scope == "run" and trace.output == "42"
-    tool = next(span for span in trace.spans if span.type == "TOOL")
-    root = next(span for span in trace.spans if span.type == "AGENT")
-    assert tool.parent_span_id == root.span_id
-
-
-def test_interrupted_reader_and_project_boundary():
-    def transport(method, url, *, headers, timeout):
-        params = parse_qs(urlsplit(url).query)
-        if "cursor" in params:
-            raise RequestError("limit", status=429)
-        if "traceId" in params:
-            row = {"id": "tool", "traceId": "trace", "type": "TOOL"}
-        else:
-            row = {"traceId": "trace", "startTime": T0}
-        return {"data": [row], "meta": {"cursor": "more" if "traceId" in params else None}}
-
-    api = client(transport)
-    (ref,) = api.select(SelectionQuery(from_start_time=FROM, to_start_time=TO)).references
-    with pytest.raises(SourceError, match="429"):
-        api.read(ref)
-    raw = api.read(ref, allow_partial=True)
-    assert not raw.complete and raw.diagnostics[0].code == "langfuse_incomplete_pagination"
-    (trace,) = normalize(raw)
-    assert trace.coverage.capabilities["source_records"] == "partial"
-    with pytest.raises(SourceError, match="does not belong"):
-        api.read(ref.model_copy(update={"project_id": "another-project"}))
-
-
-def test_advanced_v2_filter_preserves_time_window():
-    import json
-
-    def transport(method, url, *, headers, timeout):
-        params = parse_qs(urlsplit(url).query)
-        conditions = json.loads(params["filter"][0])
-        assert conditions[0]["column"] == "metadata"
-        assert [item["operator"] for item in conditions[1:]] == [">=", "<"]
-        assert all(item["column"] == "startTime" for item in conditions[1:])
-        return {"data": [{"traceId": "trace", "startTime": T0}], "meta": {"cursor": None}}
-
-    api = client(transport)
-    advanced = [
-        {"type": "stringObject", "column": "metadata", "key": "agent", "operator": "=", "value": "test"}
-    ]
-    query = SelectionQuery(from_start_time=FROM, to_start_time=TO, filters={"filter": advanced})
-    assert len(api.select(query).references) == 1
-    with pytest.raises(ValueError, match="all filters"):
-        api.select(query.model_copy(update={"filters": {"filter": advanced, "name": "misplaced"}}))
-
-
-def test_v1_reader_preserves_native_json_and_paginates():
-    def transport(method, url, *, headers, timeout):
-        parsed = urlsplit(url)
-        assert parsed.path == "/api/public/observations"
-        params = parse_qs(parsed.query)
-        assert "fields" not in params and "cursor" not in params
-        if params["page"] == ["1"]:
-            data = [
-                {
-                    "id": "root",
-                    "traceId": "trace",
-                    "startTime": T0,
-                    "type": "AGENT",
-                    "parentObservationId": None,
-                    "output": "42",
-                }
-            ]
-        else:
-            data = [
-                {
-                    "id": "tool",
-                    "traceId": "trace",
-                    "startTime": T1,
-                    "type": "TOOL",
-                    "parentObservationId": "root",
-                    "input": {"path": "fixture.txt"},
-                }
-            ]
-        return {"data": data, "meta": {"totalPages": 2}}
-
-    api = client(transport, api_version="1", server_version="3.test")
-    (ref,) = api.select(SelectionQuery(from_start_time=FROM, to_start_time=TO)).references
-    (trace,) = normalize(api.read(ref))
+    assert trace.context.scope == "run"
     assert trace.output == "42"
     assert trace.provenance.source_version == "3.test"
-    assert sorted(span.type for span in trace.spans) == ["AGENT", "TOOL"]
+    assert normalize_langfuse_observations([], trace_id=TRACE_ID, **SOURCE) == []
+
+
+def test_official_client_paginates_and_its_models_normalize():
+    langfuse = pytest.importorskip("langfuse")
+    httpx = pytest.importorskip("httpx")
+    rows = [dict(json.loads(line), projectId="project") for line in CALLBACK_FIXTURE.read_text().splitlines()]
+    cursors = []
+
+    def observations_endpoint(request):
+        assert request.url.path == "/api/public/v2/observations"
+        assert request.url.params["traceId"] == TRACE_ID
+        cursor = request.url.params.get("cursor")
+        cursors.append(cursor)
+        if cursor is None:
+            return httpx.Response(200, json={"data": rows[:3], "meta": {"cursor": "next"}})
+        assert cursor == "next"
+        return httpx.Response(200, json={"data": rows[3:], "meta": {"cursor": None}})
+
+    with httpx.Client(transport=httpx.MockTransport(observations_endpoint)) as transport:
+        client = langfuse.Langfuse(
+            base_url="https://langfuse.test",
+            public_key="pk-lf-test",
+            secret_key="sk-lf-test",
+            tracing_enabled=False,
+            httpx_client=transport,
+        )
+        try:
+            observations = []
+            cursor = None
+            while True:
+                page = client.api.observations.get_many(
+                    trace_id=TRACE_ID, fields="core,basic,time,io,metadata,model,usage", cursor=cursor
+                )
+                observations.extend(page.data)
+                cursor = page.meta.cursor
+                if not cursor:
+                    break
+        finally:
+            client.shutdown()
+
+    assert cursors == [None, "next"]
+    (trace,) = normalize_langfuse_observations(iter(observations), trace_id=TRACE_ID, complete=True, **SOURCE)
+    (from_wire,) = normalize_langfuse_observations(rows, trace_id=TRACE_ID, complete=True, **SOURCE)
+    assert canonical_bytes(trace) == canonical_bytes(from_wire)
+    assert trace.context.scope == "run"
+    assert trace.output["messages"][-1]["content"] == "42"
+    assert {link.type for link in trace.links} == {"TRIGGERED_BY", "CONSUMES"}

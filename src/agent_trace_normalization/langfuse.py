@@ -1,359 +1,63 @@
-"""On-demand Langfuse Observations API selection, reading and mapping."""
+"""Normalize observations supplied by the caller's Langfuse integration."""
 
-import base64
 import json
-import time
-from datetime import UTC, datetime
-from typing import Annotated, Literal
-from urllib.parse import quote, urlencode, urlsplit
-from uuid import uuid4
+from collections.abc import Iterable, Mapping
 
-from pydantic import AwareDatetime, Field, ValidationError, model_validator
+from pydantic import BaseModel, JsonValue, ValidationError
 
-from .http import RequestError, request_json
 from .normalizer import (
     TraceBuilder,
     field_status,
     has_unparsed_parts,
     identifier,
     messages,
+    normalize,
     object_value,
-    stable_id,
     status,
     timestamp,
 )
-from .schema import Contract, Diagnostic, Identifier, JsonMap
+from .schema import CanonicalTrace, Diagnostic
 from .source import RawTrace, SourceError, SourceRecord, reject_constant
 
-FILTERS = {
-    "environment",
-    "traceId",
-    "name",
-    "type",
-    "level",
-    "userId",
-    "sessionId",
-    "version",
-    "parentObservationId",
-    "isRootObservation",
-    "filter",
-}
-FULL_FIELDS = "core,basic,time,io,metadata,model,usage,trace_context"
-CLAIM_FIELDS = (
-    "canonical_span_type",
-    "canonical_operation",
-    "canonical_invocation_type",
-    "canonical_input_complete",
-    "canonical_output_complete",
-    "canonical_input_redacted",
-    "canonical_output_redacted",
-    "tool_call_id",
-    "is_langchain_root",
-    "ls_integration",
-)
 
+def normalize_langfuse_observations(
+    observations: Iterable[Mapping[str, JsonValue] | BaseModel],
+    *,
+    trace_id: str,
+    producer: str,
+    source_namespace: str,
+    api_version: str = "2",
+    source_version: str | None = None,
+    source_ref: str | None = None,
+    complete: bool = False,
+) -> list[CanonicalTrace]:
+    """Normalize one trace's SDK observation models or wire-format objects.
 
-class SelectionQuery(Contract):
-    from_start_time: AwareDatetime
-    to_start_time: AwareDatetime
-    filters: JsonMap = Field(default_factory=dict)
-    sort: Literal["newest", "oldest"] = "newest"
-    limit: Annotated[int, Field(ge=1, le=1000)] = 100
-    cursor: str | None = None
-    reason: str | None = None
-    query_version: str | None = None
-
-    @model_validator(mode="after")
-    def validate_window(self):
-        if self.from_start_time >= self.to_start_time:
-            raise ValueError("selection requires an increasing source time window")
-        if unknown := self.filters.keys() - FILTERS:
-            raise ValueError(f"unsupported observations filters: {', '.join(sorted(unknown))}")
-        return self
-
-
-class TraceReference(Contract):
-    project_id: Identifier
-    source_trace_id: Identifier
-    producer: Identifier
-    source_namespace: Identifier | None = None
-    matched_time: AwareDatetime | None = None
-
-
-class SelectionPage(Contract):
-    references: list[TraceReference]
-    next_cursor: str | None = None
-    batch_id: Identifier
-    selected_at: AwareDatetime
-    query: SelectionQuery
-
-
-class LangfuseClient:
-    """Project-scoped read client. Keep credentials in the caller's configuration."""
-
-    def __init__(
-        self,
-        base_url,
-        *,
-        project_id,
-        producer,
-        public_key=None,
-        secret_key,
-        page_size=100,
-        max_pages=100,
-        timeout=30,
-        retries=2,
-        api_version="2",
-        server_version=None,
-        transport=request_json,
-    ):
-        base = urlsplit(base_url)
-        if (
-            base.scheme not in ("http", "https")
-            or not base.hostname
-            or base.username
-            or base.query
-            or base.fragment
-        ):
-            raise ValueError("expected a Langfuse HTTP(S) base URL")
-        if base.scheme == "http" and base.hostname not in ("localhost", "127.0.0.1", "::1"):
-            raise ValueError("non-local Langfuse endpoints require HTTPS")
-        if api_version not in ("1", "2"):
-            raise ValueError("Langfuse observations API version must be '1' or '2'")
-        page_limit = 1000 if api_version == "2" else 100
-        if (
-            not project_id
-            or not producer
-            or not secret_key
-            or not 1 <= page_size <= page_limit
-            or max_pages < 1
-        ):
-            raise ValueError("invalid Langfuse project, credentials, or page bounds")
-        if retries < 0 or timeout <= 0:
-            raise ValueError("invalid retry or timeout configuration")
-        self.base_url = base_url.rstrip("/")
-        self.project_id = project_id
-        self.producer = producer
-        self.api_version = api_version
-        self.server_version = server_version
-        self.source_namespace = f"{self.base_url}#{self.project_id}"
-        self.page_size = page_size
-        self.max_pages = max_pages
-        self.timeout = timeout
-        self.retries = retries
-        self.transport = transport
-        authorization = f"Bearer {secret_key}"
-        if public_key:
-            token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
-            authorization = f"Basic {token}"
-        self.headers = {"Authorization": authorization, "langfuse-project-id": project_id}
-
-    def _pages(self, params):
-        cursor = None
-        seen = set()
-        for page_number in range(1, self.max_pages + 1):
-            query = {"limit": self.page_size, **params}
-            segment = "/v2" if self.api_version == "2" else ""
-            if self.api_version == "1":
-                query["page"] = page_number
-            if cursor:
-                query["cursor"] = cursor
-            url = f"{self.base_url}/api/public{segment}/observations?{urlencode(query, doseq=True)}"
-            for attempt in range(self.retries + 1):
-                try:
-                    page = self.transport("GET", url, headers=self.headers, timeout=self.timeout)
-                    break
-                except RequestError as exc:
-                    if exc.status not in (429, 500, 502, 503, 504) or attempt == self.retries:
-                        raise SourceError(
-                            f"Langfuse observations request failed ({exc.status or 'transport'})"
-                        ) from exc
-                    delay = (
-                        min(int(exc.retry_after), 10)
-                        if (exc.retry_after or "").isdigit()
-                        else 0.25 * 2**attempt
-                    )
-                    time.sleep(delay)
-            if (
-                not isinstance(page, dict)
-                or not isinstance(page.get("data"), list)
-                or not isinstance(page.get("meta"), dict)
-            ):
-                raise SourceError("invalid Langfuse observations response")
-            yield page["data"]
-            if self.api_version == "1":
-                total = page["meta"].get("totalPages")
-                if type(total) is not int or total < 0:
-                    raise SourceError("invalid Langfuse v1 page count")
-                if page_number >= total:
-                    return
-                continue
-            cursor = page["meta"].get("cursor")
-            if cursor is None:
-                return
-            if not isinstance(cursor, str) or not cursor or cursor in seen:
-                raise SourceError("invalid or repeated Langfuse observation cursor")
-            seen.add(cursor)
-        raise SourceError("Langfuse observation page budget exhausted")
-
-    def select(self, query: SelectionQuery) -> SelectionPage:
-        params = {
-            "fromStartTime": query.from_start_time.isoformat(),
-            "toStartTime": query.to_start_time.isoformat(),
-        }
-        if self.api_version == "2":
-            params["fields"] = "core,time"
-        elif {"filter", "isRootObservation"} & query.filters.keys():
-            raise ValueError("advanced filters and isRootObservation require Langfuse observations v2")
-        for key, value in query.filters.items():
-            if key == "filter":
-                if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
-                    raise ValueError("advanced Langfuse filter must be a list of condition objects")
-                if len(query.filters) != 1:
-                    raise ValueError("put all filters in the advanced filter when supplying one")
-                bounds = [
-                    {"type": "datetime", "column": "startTime", "operator": operator, "value": params[field]}
-                    for operator, field in ((">=", "fromStartTime"), ("<", "toStartTime"))
-                ]
-                params[key] = json.dumps(
-                    [*value, *bounds], separators=(",", ":"), allow_nan=False, sort_keys=True
-                )
-            elif isinstance(value, bool):
-                params[key] = str(value).lower()
-            elif isinstance(value, str) or (
-                key == "environment"
-                and isinstance(value, list)
-                and all(isinstance(item, str) for item in value)
-            ):
-                params[key] = value
-            else:
-                raise ValueError(f"unsupported value for Langfuse filter {key}")
-        fingerprint = stable_id(
-            self.base_url,
-            self.project_id,
-            self.api_version,
-            self.producer,
-            query.sort,
-            sorted(params.items()),
+    Set complete only when the supplied observations cover the entire trace.
+    """
+    records = []
+    for observation in observations:
+        data = (
+            observation.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            if isinstance(observation, BaseModel)
+            else dict(observation)
         )
-        previous = None
-        if query.cursor:
-            try:
-                found, date, prior_id = json.loads(query.cursor)
-                if found != fingerprint or not identifier(prior_id):
-                    raise ValueError
-                previous = (timestamp(date), prior_id)
-                if previous[0] is None:
-                    raise ValueError
-            except (ValueError, TypeError) as exc:
-                raise ValueError("selection cursor does not match this query") from exc
-        matches = {}
-        for rows in self._pages(params):
-            for row in rows:
-                data = object_value(row)
-                trace_id = identifier(data.get("traceId"))
-                matching_time = timestamp(data.get("startTime"))
-                if not trace_id or not matching_time:
-                    raise SourceError("Langfuse selection requires traceId and startTime")
-                if not query.from_start_time <= matching_time < query.to_start_time:
-                    raise SourceError("Langfuse returned a match outside the requested time window")
-                if trace_id not in matches:
-                    matches[trace_id] = matching_time
-                else:
-                    order = max if query.sort == "newest" else min
-                    matches[trace_id] = order(matches[trace_id], matching_time)
-        newest = query.sort == "newest"
-        keys = sorted(((value, key) for key, value in matches.items()), reverse=newest)
-        if previous:
-            keys = (
-                [key for key in keys if key < previous] if newest else [key for key in keys if key > previous]
-            )
-        selected = keys[: query.limit]
-        cursor = None
-        if len(keys) > query.limit:
-            last_time, last_id = selected[-1]
-            cursor = json.dumps((fingerprint, last_time.isoformat(), last_id), separators=(",", ":"))
-        return SelectionPage(
-            references=[
-                TraceReference(
-                    project_id=self.project_id,
-                    source_trace_id=trace_id,
-                    matched_time=match,
-                    producer=self.producer,
-                    source_namespace=self.source_namespace,
-                )
-                for match, trace_id in selected
-            ],
-            next_cursor=cursor,
-            batch_id=str(uuid4()),
-            selected_at=datetime.now(UTC),
-            query=query,
-        )
-
-    def read(
-        self,
-        ref: TraceReference,
-        *,
-        from_start_time=None,
-        to_start_time=None,
-        covering_window=False,
-        allow_partial=False,
-    ) -> RawTrace:
-        if (
-            ref.project_id != self.project_id
-            or ref.producer != self.producer
-            or ref.source_namespace not in (None, self.source_namespace)
-        ):
-            raise SourceError("trace reference does not belong to this Langfuse client")
-        if (from_start_time is None) != (to_start_time is None):
-            raise ValueError("provide both read bounds or neither")
-        params = {"traceId": ref.source_trace_id}
-        if self.api_version == "2":
-            params.update(fields=FULL_FIELDS, expandMetadata=",".join(CLAIM_FIELDS))
-        if from_start_time is not None:
-            window = SelectionQuery(from_start_time=from_start_time, to_start_time=to_start_time)
-            params.update(
-                fromStartTime=window.from_start_time.isoformat(), toStartTime=window.to_start_time.isoformat()
-            )
-        rows = {}
-        diagnostics = []
-        try:
-            for observations in self._pages(params):
-                for item in observations:
-                    row = object_value(item)
-                    observation_id = identifier(row.get("id"))
-                    if row.get("traceId") != ref.source_trace_id or not observation_id:
-                        diagnostics.append(Diagnostic(code="invalid_langfuse_observation"))
-                        continue
-                    if observation_id in rows and rows[observation_id] != row:
-                        diagnostics.append(
-                            Diagnostic(code="conflicting_langfuse_observation", source_id=observation_id)
-                        )
-                        # A stable choice regardless of pages or input order.
-                        row = min(
-                            (row, rows[observation_id]), key=lambda data: json.dumps(data, sort_keys=True)
-                        )
-                    rows[observation_id] = row
-        except SourceError:
-            if not allow_partial or not rows:
-                raise
-            diagnostics.append(Diagnostic(code="langfuse_incomplete_pagination"))
-        if from_start_time is not None and not covering_window:
-            diagnostics.append(Diagnostic(code="langfuse_read_window_coverage_unknown"))
-        if not rows:
-            raise SourceError("no observations for selected Langfuse trace")
-        return RawTrace(
+        if data.get("traceId") not in (None, trace_id):
+            raise SourceError("observations must belong to the requested Langfuse trace")
+        records.append(SourceRecord(data=data))
+    return normalize(
+        RawTrace(
             source_type="langfuse",
-            producer=self.producer,
-            format_version=self.api_version,
-            source_trace_id=ref.source_trace_id,
-            source_namespace=self.source_namespace,
-            source_version=self.server_version,
-            source_ref=f"{self.base_url}/project/{quote(self.project_id, safe='')}/traces/{quote(ref.source_trace_id, safe='')}",
-            records=[SourceRecord(data=row) for row in rows.values()],
-            diagnostics=diagnostics,
-            complete=not diagnostics,
+            producer=producer,
+            source_trace_id=trace_id,
+            source_namespace=source_namespace,
+            format_version=api_version,
+            source_version=source_version,
+            source_ref=source_ref,
+            complete=complete,
+            records=records,
         )
+    )
 
 
 def _decode_io(value, format_version):
