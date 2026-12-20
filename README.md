@@ -57,6 +57,8 @@ Langfuse 和 JSONL 正規化後產生的 `traces` 都可以直接使用。需要
 
 ### 本機檔案
 
+`LocalFileStore` 將每個快照寫成一個 JSON 檔案，並依 project 與 trace 分目錄保存。路徑由 `LocalFileStore("trace-store")` 指定。
+
 ```python
 from agent_trace_normalization import LocalFileStore
 
@@ -68,7 +70,25 @@ for trace in traces:
 
 ### PostgreSQL 共用儲存
 
-安裝 `postgres` extra，建立 `PostgresTraceStore(dsn)` 並執行 `initialize()`。用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務。呼叫端以 `RemoteTraceStore` 透過專案授權保存、讀取、搜尋及匯出。正式寫入需先套用專案資料政策。
+先安裝 `postgres` extra（`uv sync --locked --extra postgres`），並設定 `TRACE_POSTGRES_DSN` 為 PostgreSQL 連線字串。每個快照寫成一筆資料列，Trace 本體存於 `JSONB` 欄位。
+
+```python
+import os
+
+from agent_trace_normalization import PostgresTraceStore, TraceQuery
+
+store = PostgresTraceStore(os.environ["TRACE_POSTGRES_DSN"])
+store.initialize()  # 部署時建立資料表與索引
+
+project_id = "project-a"
+for trace in traces:
+    ref = store.save(project_id, trace)
+    snapshot = store.get(ref)
+
+recent = store.search(TraceQuery(project_id=project_id, limit=10))
+```
+
+範例由 Python 直接連 PostgreSQL。`traces` 可接前面的 Langfuse 或 JSONL 正規化結果。若要透過服務共用，後端可用 `create_store_app(store, authorize)` 交由 WSGI server 提供服務，呼叫端使用 `RemoteTraceStore`。正式寫入需先套用專案資料政策。
 
 ## 測試
 
