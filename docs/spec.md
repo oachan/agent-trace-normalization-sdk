@@ -1,6 +1,6 @@
 # 技術規格
 
-狀態為實作前草案。核心架構依 Notion 2026-12-20 決議。下列 API 形狀、欄位驗證、快照識別與儲存行為是 PoC 提案，定稿條件見[實作計畫](plan.md)。
+核心架構依 Notion 2026-12-20 決議。本文件描述 v0.1 API。來源版本與正式環境的驗收進度見[實作計畫](plan.md)。
 
 ## 資料流與 Python 介面
 
@@ -16,7 +16,7 @@ flowchart LR
     H --> F
 ```
 
-| 介面草案 | 契約 |
+| Python 介面 | 契約 |
 | --- | --- |
 | `selector.select(query) -> SelectionPage` | Langfuse 查詢條件、排序、limit、cursor，回傳 Trace References 與可續查 cursor |
 | `reader.read(ref) -> RawTrace` | 依來源與可用版本取得完整觀測集合或 JSONL 開口，記錄截斷與擷取資訊 |
@@ -24,7 +24,7 @@ flowchart LR
 | `store.save(project_id, trace) -> TraceSnapshotRef` | 明確保存，每筆原子寫入。相同證據重試可重複取得同一參照 |
 | `store.get(ref) / search(query) / export(query)` | 本機與 Remote API 共用版本、作用域與查詢語意。固定快照參照可回查當時證據 |
 
-`RawTrace` 明示 `source_type`、`producer`、`format_version`、source ID 與原始參照。連線、讀取與正規化分開，避免 core 依賴 Langfuse 或 PostgreSQL。Batch 可由呼叫端逐筆組合，PoC 先驗證單筆契約與錯誤語意。
+`RawTrace` 明示 `source_type`、`producer`、`format_version`、source namespace 與 ID，並可記錄原始參照及 runtime `source_version`。連線、讀取與正規化分開，Batch 由呼叫端逐筆組合。未知 dialect 與完全無法讀取的來源回報 `SourceError`。
 
 ## Canonical Trace v0.1
 
@@ -35,7 +35,7 @@ flowchart LR
 | Span | `span_id`、選用 parent、type、name、可得 sequence/timestamps、status、error、typed payload、attributes、provenance、coverage |
 | Payload | AGENT 以 invocation 為單位。MODEL 記錄實際 Context、候選輸出、工具定義、參數及可得 usage。TOOL 記錄實際參數、結果、call ID、attempt 及定義或產物參照。MIDDLEWARE/WORKFLOW 記錄 State Change 與選用的完整狀態參照。RETRIEVAL、STEP、OTHER 以樣本確認細節 |
 | Messages | role 與依序的 typed parts。支援 text、tool_call、tool_result、json、media_ref、other。保留呼叫 ID、候選輸出和未知結構 |
-| Event / Link | Event 承載獨立的 error、retry、plan/state update、compaction 等語意。Link 保存有證據的因果、重試、委派或資料依賴。端點、方向和來源證據應可查驗 |
+| Event / Link | Event 承載獨立的 error、retry、plan/state update、compaction 等語意。Link 由依賴者指向依據，例如工具執行指向唯一帶相同 call ID 的請求 Model Span，消費結果的 Model Span 指向 Tool Span。跨 Trace link 使用 canonical ID，Codex 明示的外部 Thread 使用有來源作用域的 session anchor |
 | Provenance | 來源、producer、原始 ID、來源格式與 Normalizer 版本、原始資料參照。可定位的 Span/Event/Link 證據標示 observed 或 derived |
 | Coverage | Trace capability 摘要、Span 等級與 field exceptions。使用 complete、partial、unavailable、redacted、not_applicable。解析狀態獨立表示 parsed、partial 或 unparsed。未標註欄位的完整性保持未知 |
 
@@ -47,12 +47,12 @@ flowchart LR
 
 選取先回傳去重的 Trace Reference，再對所選 trace ID 擷取 observations。選取條件可能命中子 observation。Reader 仍需讀完該 Trace 的所有頁面與必要的 `io`、`model`、`usage`、`metadata` 等 field groups，依已部署 API 能力決定參數。查詢能力不足、頁面擷取中斷與資料缺欄均應可辨識，Score/Feedback 條件待 API PoC。
 
-批次 provenance 提案包含 selection batch ID、查詢時間、查詢條件或版本、呼叫端理由。擷取時間及批次識別存於外層選取紀錄，避免影響同一輸入的正規化結果。
+`SelectionPage` 保存此次選取的 batch ID、時間、查詢及呼叫端理由。分頁依命中 observation 的時間和 trace ID 排序，並在限定的 upstream 頁數內去重。查詢超出頁數上限時可縮短時間窗。V2 支援來源基本條件與 `filter` 條件陣列，進階條件模式會將時間窗加入陣列。V1 使用頁碼並支援部署提供的基本條件。部分擷取需明示 `allow_partial=True`，越過不確定 read window 時以 Coverage 反映。Score／Feedback 可先由下游查詢評分 API，再以 `TraceReference` 讀取選定的 trace ID。[Langfuse Public API](https://langfuse.com/docs/api-and-data-platform/features/public-api)
 
 ## 版本化儲存與證據
 
-- **識別提案**。邏輯 `trace_id` 由有作用域的來源識別和可靠邊界穩定導出，保留原始識別。快照參照使用 `project_id + trace_id + snapshot_id`。每個 Snapshot 另外保存 schema 與 normalizer 版本。Span/Event 證據附其固定快照與對應 ID。
-- **寫入提案**。以穩定序列化的 Canonical payload 和版本識別辨認等價快照。相同寫入具冪等性。內容、設定造成的輸出或版本變更建立新快照。使用者查詢或選取時間獨立保存。已引用的快照可繼續依原 ID 讀取，依核准的資料保留政策管理生命週期。
+- **識別**。邏輯 `trace_id` 由有作用域的來源識別和可靠邊界穩定導出，保留原始識別。快照參照使用 `project_id + trace_id + snapshot_id`。每個 Snapshot 另外保存 schema 與 normalizer 版本。Span/Event 證據附其固定快照與對應 ID。
+- **寫入**。使用穩定序列化的 Canonical payload 識別等價快照。相同寫入具冪等性。內容、設定造成的輸出或版本變更建立新快照。選取時間獨立保存。已引用的快照可繼續依原 ID 讀取，依核准的資料保留政策管理生命週期。
 - **Local File**。每個快照一個 Canonical JSON。PoC 驗證同目錄原子發布、並行寫入與中斷恢復，避免讀者取得半成品。
 - **PostgreSQL**。每個 Trace 快照一列 JSONB，加 project/source/version/status、來源時間與入庫時間等查詢欄位。以唯一鍵驗證並行重試。索引依 project/source/time 查詢負載與量測定稿。
 - **Remote API**。在服務端對 get、search/list 與 export 執行 project 授權。客戶端使用固定快照參照。Production 寫入前確認允許保存的欄位、遮蔽、專案隔離與 retention，包含未知 payload 及原始參照。

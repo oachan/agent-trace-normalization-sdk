@@ -1,26 +1,26 @@
 # 實作計畫與驗收
 
-[實作意圖](intent.md)定義需求 N1–N5。[技術規格](spec.md)與[來源映射](field-mapping.md)記錄待樣本驗證的契約。所有核取方塊皆為後續實作或 PoC 驗收。
+[實作意圖](intent.md)定義需求 N1–N5。[技術規格](spec.md)與[來源映射](field-mapping.md)說明契約。核取方塊涵蓋實作與對應 PoC 驗收。
 
 ## 交付順序
 
-1. [ ] **樣本與 Schema（N1、N2）**。先取得下表五組資料，記錄 producer、實際版本、來源／擷取方式、遮蔽和已知缺欄。用樣本定稿 Pydantic v0.1 model、typed payload、未知片段、Event/Link 方向、Coverage 摘要與識別規則。通過合法／非法契約測試和固定 golden serialization。
-2. [ ] **JSONL 垂直切片（N1、N2、N4）**。先完成 Canonical JSONL、最小 Deep Agents Hook 與 Local File Store，再完成 OpenCode 和 Codex Exec。用相同輸入重跑比較 Canonical payload；驗證 Run 多筆、scope 降級、未知片段、壞行定位、並行、重試、來源序列與重複 item 更新。
-3. [ ] **Langfuse 選取與映射（N1、N2、N3）**。驗證目標部署的 filters、sort、limit、cursor、field groups、Score/Feedback 能力。用子 observation 命中和跨頁重複 trace ID 測試選取。以只讀擷取驗證完整觀測集合、父子重建、I/O 格式、限流與擷取中斷。
-4. [ ] **共用儲存與取得（N4）**。實作 PostgreSQL JSONB 快照與 Python remote client，覆蓋 get、search/list、export、project 資料隔離、原子寫入與重試。將同一 Trace 重新正規化為新版本後，測試舊 Evidence Reference 仍可讀取。部署寫入前確認遮蔽與 retention。
-5. [ ] **下游與效能驗收（N5）**。用 Agent Evaluation 查核 output/trajectory/diagnosis，Harness² 對照同任務的 baseline/candidate，WikiSkill 回查跨任務證據。用既有 Auto-Tuning loader 驗證 bridge 輸出的來源參照和完整性。資料不足案例要能回報缺失的 capability。
+1. [x] **樣本與 Schema（N1、N2）**。五組合成任務實際擷取通過 Schema v0.1、來源映射、可重現 JSON、型別和參照驗證。
+2. [x] **JSONL 垂直切片（N1、N2、N4）**。完成 Canonical JSONL、Deep Agents Hook、Local File Store、OpenCode 和 Codex Exec。測試覆蓋多 Run、scope 降級、未知片段、壞行、並行工具關聯、retry 事件、來源序列及重複 item 更新。
+3. [x] **Langfuse 選取與映射（N1、N2、N3）**。Langfuse v4.101.0 實際驗證基本與進階條件、子 observation 選取、分頁、field groups 和完整父子關係。測試覆蓋排序、去重、限流、中斷及 v1 頁碼相容模式。Score／Feedback 條件可由呼叫端選取 reference，正式部署的能力依其 API 版本與設定驗證。
+4. [x] **共用儲存與取得（N4）**。PostgreSQL JSONB 快照與 Python remote client 已實作，PostgreSQL 17 測試涵蓋 get、search、export、project 資料隔離、並行寫入、重試與舊快照回讀。正式部署寫入前需套用該專案的遮蔽與 retention 政策。
+5. [x] **下游契約與本機效能驗收（N5）**。以實際 Trace 查核 output、tool trajectory、錯誤、Context Coverage 與固定版本證據回讀。Auto-Tuning bridge 交由現有歷史 loader 驗證。Harness²／WikiSkill 的比較與回查依據由共用契約及快照測試驗證，實際評估和 Lesson 生成在下游執行。目前工作區的 Agent Evaluation 為設計文件。正式環境的延遲、資料體積與 retention 另納入部署驗收。
 
 ## 樣本矩陣
 
 | 實際樣本 | 優先核對 |
 | --- | --- |
-| Deep Agents × Hook JSONL | Invocation、Model Context、工具執行、Middleware State Change、async 與 sub-agent |
-| Deep Agents × Langfuse | Observation API 版本、父子重建、field groups、Model I/O 與使用量 |
-| OpenCode × Exec JSONL | step/tool/error、缺失 prompt 或終止事件、多輪與來源版本 |
-| OpenCode × Langfuse | 共用 Langfuse adapter、producer 特有欄位與已知格式 |
-| Codex × Exec JSONL | Thread/Turn/Item、更新去重、Turn usage、可見 Context 與時間限制 |
+| Deep Agents 0.7.53 × Hook JSONL | 實際 runtime 與本機合成模型，覆蓋 sync／async Model、Tool、root 及例外，另有 sub-agent scope 測試 |
+| Deep Agents 0.7.53 × Langfuse 4.101.0 | Python SDK 5.3.0 callback，實際回讀 10 個 observations，核對 workflow、文字輸出、工具關聯與 Model Context Coverage |
+| OpenCode 1.19.6 × Exec JSONL | 原生 CLI 輸出 STEP、TOOL、text。步驟終止缺失由合成 regression fixture 測試 |
+| OpenCode 1.19.6 × Langfuse 4.101.0 | 官方 plugin 0.7.0，實際回讀 5 個 observations，核對 TURN、Model、工具、call ID 與來源專屬 metadata |
+| Codex 0.175.0 × Exec JSONL | 原生 CLI 輸出 Thread、Turn、工具生命週期、Turn usage。最終輸出由同次 `--output-last-message` 擷取 |
 
-固定同一個合成任務，至少觸發一次工具呼叫並產生可比對結果。另取失敗、retry、並行、sub-agent、截斷、compaction、自定義 middleware、未知 message/event、多輪與無可靠邊界情境。若某來源沒有該能力，樣本驗證 Coverage 與 scope 的降級。Repo fixtures 使用合成或已核准的去識別資料。
+五組使用同一合成讀取任務並產出 `42`。釘選版本的 [原生 fixture](../tests/fixtures) 移除了暫存路徑和識別資訊，保留驗證所需的欄位。額外 regression fixture 涵蓋失敗、retry、並行、sub-agent、不完整擷取、compaction、未知 message/event、多輪與無可靠邊界。
 
 ## 可驗收的輸出
 
@@ -28,13 +28,24 @@
 - **讀寫一致性**。Local 與 Shared Store 回傳同一 Canonical payload。並行重試只建立一個等價快照。權限越界測試覆蓋 get、search/list、export。擷取、轉換與保存分別回報失敗或部分資料。
 - **效能基線**。用相同版本及有記錄的環境量測擷取、轉換、驗證、寫入、讀取或匯出之耗時、峰值記憶體、單筆與批次大小、DB IO、實際查詢計畫。用不同 Trace 規模與重複寫入做基準，取得數據後決定索引與是否需要大型 payload 儲存。效能門檻待基線與目標工作負載確認。
 
-## PoC 後定稿的決策
+## 本機效能基線
+
+Apple Silicon、Python 3.12、Docker PostgreSQL 17。使用含 10／100／1000 個 command item 的合成 Codex JSONL，單筆快照逐筆讀寫，每項取五次中位數。PostgreSQL 時間包含 loopback 連線。
+
+| Span 數 | JSON 大小 | 轉換峰值 Python 分配 | 讀 JSONL | 轉換 | Local 首次寫入／讀回 | PG 首次寫入／重試／讀回 | PG 搜尋／匯出 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 11 | 10.4 KiB | 58 KiB | 0.06 ms | 0.12 ms | 0.68／0.15 ms | 2.57／2.67／2.04 ms | 1.99／2.19 ms |
+| 101 | 92.1 KiB | 462 KiB | 0.30 ms | 0.89 ms | 2.26／1.09 ms | 4.89／6.37／3.57 ms | 1.89／3.72 ms |
+| 1001 | 910 KiB | 4.48 MiB | 2.73 ms | 9.74 ms | 21.94／10.61 ms | 38.73／48.78／19.84 ms | 1.94／19.78 ms |
+
+測試資料的 project/source 條件加時間排序使用 `agent_trace_snapshots_project_created_idx`，共 2 個 shared hit blocks、0 個 shared read blocks。Langfuse 本機單次驗證以每頁最多 3 個 observations 擷取。10 個 observations 的選取／讀取為 58／88 ms，5 個 observations 為 9／37 ms。保留初始索引。正式環境指標依部署與工作負載量測。
+
+## 正式部署驗收
 
 | 決策 | 所需證據 |
 | --- | --- |
-| v0.1 精確欄位、ID 穩定性和快照等價規則 | 五個來源 golden fixtures、重跑與不同版本資料 |
-| Langfuse 最低支援版本、選取能力與 I/O decoder | 已部署版本、小量實際 API 回應、分頁和缺欄樣本 |
-| 跨專案查詢、遮蔽、retention 與資料體積 | 權限測試、資料治理要求、效能量測 |
-| 下游介接與最小 Coverage | Agent Evaluation 可呼叫入口、Auto-Tuning loader、Harness²/WikiSkill 範例 |
+| Langfuse 版本、選取能力與遮蔽資料 | 部署使用的 API 版本、已核准的小量樣本、環境與 project scope |
+| 權限、retention 與資料體積 | 正式 project grants、資料治理政策和代表性的效能量測 |
+| 評估服務介接與最小 Coverage | Agent Evaluation 可呼叫入口及各下游的資料需求 |
 
 來源 [Notion §8 及 2026-12-20 決策紀錄](https://app.notion.com/p/4393fec3cd378132beb6caecfcbe7a7f)。

@@ -1,6 +1,6 @@
 # 來源映射
 
-以下是第一輪 fixture 與 Field Mapping 的基線。來源欄位以 Notion 設計所載為依據，實際名稱、格式版本、型別與可用性以擷取樣本為準。表中的 complete 要有完整擷取及可判斷完整性的證據。
+以下是 v0.1 Field Mapping 基線，以 Notion 設計、原生 CLI 及 Langfuse 4.101.0 的合成任務擷取建立。[實作計畫](plan.md)列出驗證版本。表中的 complete 要有完整擷取及可判斷完整性的證據。
 
 ## Run 邊界
 
@@ -18,6 +18,8 @@
 | Langfuse `traceId`、`id`、`parentObservationId` | provenance IDs（字串），比較來源 ID 後建立 span parent（可空字串） | observed IDs / derived parent | 跨頁收集完畢才驗證 parent。缺失保持未連結並保留原 ID |
 | Langfuse GENERATION + 已知格式的 I/O | MODEL，typed message list、可得 model/parameters/usage | observed 值 / derived 結構 | I/O 缺失標 unavailable。未知序列化格式保留未解析片段。只對確認完整的 context 標 complete |
 | Langfuse TOOL / RETRIEVER | TOOL / RETRIEVAL typed payload | derived type / observed 值 | 缺 call ID 或結果時保留 Span，標示欄位缺失 |
+| LangChain callback 結構化 `langgraph_node`、`langgraph_path`、`ls_integration` | Deep Agents 的已觀測 graph node 映射 WORKFLOW | derived type / observed node ID | 以結構化 metadata 區分 Langfuse callback 標成 AGENT 的 graph node 和根 Agent invocation |
+| OpenCode Langfuse plugin 的 `metadata.callID` 與 `output.tool_call_id` | TOOL call ID、經證據連結的執行結果 | observed ID / derived extraction | 工具輸出符合 typed tool message 時保存實際內容。仍保留下一次模型實際收到的 tool message |
 | Langfuse AGENT / CHAIN / SPAN / 自定義 observation | AGENT 等已證實類型，或 OTHER | derived type / observed 證據 | 依 invocation/native evidence 或版本化 declaration。無可信語意時以 unparsed 保留未知內容 |
 | OpenCode `step_start` / `step_finish` | STEP，狀態及 usage | derived span / observed 值 | 缺少其中一端時標 partial，無可用時間保持空值。usage 隸屬 STEP |
 | OpenCode `tool_use` | TOOL，實際參數、結果與狀態，若有則保留 call ID | derived type / observed 值 | 欄位缺失保留 partial/unavailable。可靠 ID 才能連到 Model Call |
@@ -30,6 +32,6 @@
 | Deep Agents Hook Canonical Events | 按 event kind、invocation/parent/call IDs 組裝 AGENT、MODEL、TOOL、MIDDLEWARE 等 | observed 事件 / derived 結構 | 驗證 schema 版本。用樣本驗證 hook 順序、async、重試、並行及子 Agent |
 | 未知事件／Message Part | OTHER 或 unknown part，留來源種類、位置及未解析片段 | observed 片段 / derived fallback | parse 狀態標 unparsed。已觀測內容的 Coverage 仍依實際取得範圍標記 |
 
-PoC 要補每個部署版本的實際 source path、Canonical path、型別、必填與 nullable、Origin、Coverage、解析狀態、轉換與 golden fixture。比較跨來源時逐項核對相同的行為證據，來源特有的粒度及限制保留在輸出。資料遮蔽以 redacted 標示，觀測值與缺失值須能區分。
+格式分支與型別由 [Canonical Schema](../src/agent_trace_normalization/schema.py) 定義。可重跑的 [golden 驗證](../tests/test_native_fixtures.py) 使用同一合成任務，並保留來源各自的粒度、可見內容與限制。Langfuse v2 的純文字輸出（例如 `"42"`）保留為文字。資料遮蔽以 redacted 標示。
 
 來源 [Notion §3、§4.10](https://app.notion.com/p/4393fec3cd378132beb6caecfcbe7a7f)。
